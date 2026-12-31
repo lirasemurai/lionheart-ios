@@ -21,7 +21,23 @@ cmake -S tools/assetgen -B native-assets -DCMAKE_BUILD_TYPE=Release
 cmake --build native-assets --target assetgen --parallel 3
 cmake -S generator -B native -DCMAKE_BUILD_TYPE=Release
 cmake --build native --target lionheart-gen --parallel 3
-native/lionheart-gen "$root/private/SLUS_008.92" --mode fast --timing exact --host-mode precise --shape linked -o generated
+input=("$root/private/SLUS_008.92")
+if [[ "${LH_OVERLAYS:-0}" == 1 ]]; then
+    cue="$root/private/Disc 1.cue"
+    printf '%s\n' 'FILE "disc1.bin" BINARY' '  TRACK 01 MODE2/2352' '    INDEX 01 00:00:00' > "$cue"
+    input=(--disc "$cue")
+fi
+native/lionheart-gen "${input[@]}" --mode fast --timing exact --host-mode precise --shape linked -o generated
+if [[ "${LH_OVERLAYS:-0}" == 1 ]]; then
+    python3 - generated/manifest.json <<'PYTHON'
+import json, sys
+with open(sys.argv[1]) as manifest:
+    rows = json.load(manifest)["overlays"]
+compiled = {row["index"] for row in rows if row["emitted_instructions"] > 0}
+if not {2, 25, 26}.issubset(compiled):
+    sys.exit("Missing field, battle or world-map code")
+PYTHON
+fi
 cp -R "$root/lionheart" mobile
 python3 mobile/port.py
 cmake -S . -B phone -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_SYSROOT=iphoneos -DCMAKE_OSX_ARCHITECTURES=arm64 \

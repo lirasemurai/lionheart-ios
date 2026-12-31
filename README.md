@@ -15,3 +15,13 @@ Run `bash ci-test.sh` to exercise destination and input checks against a mock Gi
 ## Credits
 
 The build fetches Lionheart (MIT, see LICENSE.lionheart), SDL2 (zlib) and MoltenVK (Apache-2.0) and includes dependency notices in the app. See Lionheart's third-party notices for bundled components including parallel-psx. This source tree contains no retail executable, disc data or prebuilt game.
+
+### Experimental Disc 1 build
+
+Keep the original USA Disc 1 raw image in the private repository only.
+Attach it as `disc1.bin` to a private repository release tagged `lionheart-inputs`.
+Select both **Build with private input** and **Include private USA Disc 1 overlays**
+in the manual workflow. The runner checks the image digest, generates linked
+code from the disc and requires emitted field, battle and world-map instructions.
+Leave overlays unchecked for the existing executable-only build.
+No performance improvement has been measured.

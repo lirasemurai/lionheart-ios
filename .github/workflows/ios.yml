@@ -2,6 +2,10 @@ name: Lionheart iOS
 on:
   workflow_dispatch:
     inputs:
+      overlays:
+        description: Include private USA Disc 1 overlays when building
+        type: boolean
+        default: false
       intel:
         description: Use standard Intel Mac when Apple silicon capacity is limited
         type: boolean
@@ -18,6 +22,8 @@ jobs:
     runs-on: ${{ inputs.intel && 'macos-26-intel' || 'macos-latest' }}
     timeout-minutes: 120
     environment: ios-build
+    env:
+      LH_OVERLAYS: ${{ inputs.overlays && '1' || '0' }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
