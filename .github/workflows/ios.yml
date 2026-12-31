@@ -2,6 +2,10 @@ name: Lionheart iOS
 on:
   workflow_dispatch:
     inputs:
+      intel:
+        description: Use standard Intel Mac when Apple silicon capacity is limited
+        type: boolean
+        default: false
       build:
         description: Build with private input and deliver to private releases
         type: boolean
@@ -11,7 +15,7 @@ permissions:
 jobs:
   ipa:
     if: github.repository == 'lirasemurai/lionheart-ios' && github.ref == 'refs/heads/main' && github.actor == 'lirasemurai' && github.triggering_actor == 'lirasemurai'
-    runs-on: macos-latest
+    runs-on: ${{ inputs.intel && 'macos-26-intel' || 'macos-latest' }}
     timeout-minutes: 120
     environment: ios-build
     steps:
