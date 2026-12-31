@@ -18,6 +18,7 @@ extern "C" {
 #endif
 int mobile_speed(void);
 int mobile_no_encounters(void);
+unsigned mobile_inserted_disc(void);
 int mobile_auto_disc(void);
 int mobile_analog(void);
 void mobile_axes(uint8_t *axes);

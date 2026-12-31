@@ -140,7 +140,7 @@ rewrite(main,'        if (!disc) disc = live;', '''        if (!disc) disc = liv
         if (!disc && mobile_auto_disc() && drive->commands[1]!=polls) {
             unsigned prompt=drive->command==1 && !drive->shell_open && !drive->reading &&
                 c->ram[0x7737a]==0xff && c->ram[0x7737b]==8 && mobile_intro_loaded(c);
-            unsigned target=mobile_disc_request(prompt,expected,host_display_disc_value(),disc_count,&wait_ticks);
+            unsigned target=mobile_disc_request(prompt,expected,mobile_inserted_disc(),disc_count,&wait_ticks);
             if (target && disc_paths[target-1]) {
                 unsigned actual=0;
                 if (host_disc_identify(disc_paths[target-1],0,&actual,error,sizeof error) && actual==target)
@@ -171,3 +171,7 @@ rewrite(states,'    unsigned action = host_input_state();','''    unsigned actio
             action=2;
         }
     }''')
+
+# The existing accessor lives inside FF8_GUI, which is disabled on iOS.
+rewrite(display, 'void host_display_disc(unsigned inserted)', '''unsigned mobile_inserted_disc(void) { return host.inserted ? host.inserted : 1; }
+void host_display_disc(unsigned inserted)''')
