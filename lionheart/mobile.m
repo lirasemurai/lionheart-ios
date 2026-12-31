@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <CoreHaptics/CoreHaptics.h>
 #import <GameController/GameController.h>
 #import <QuartzCore/QuartzCore.h>
 #include "mobile_pad.h"
@@ -8,7 +9,7 @@
 static UIColor *ink(void) { return [UIColor colorWithRed:.045 green:.08 blue:.14 alpha:.72]; }
 static UIColor *aqua(void) { return [UIColor colorWithRed:.38 green:.94 blue:.86 alpha:1]; }
 #import "settings.h"
-enum { HomePage, VideoPage, EffectsPage, ControlsPage, StatesPage, DiscPage, RowCount=6 };
+enum { HomePage, VideoPage, EffectsPage, ControlsPage, StatesPage, DiscPage, PlayPage, RowCount=7 };
 extern unsigned host_states_slot(void);
 extern void host_states_slot_step(int direction);
 extern int host_states_slot_available(unsigned slot,char *date,size_t capacity);
@@ -17,6 +18,13 @@ void mobile_presented(void) { __atomic_fetch_add(&presented,1,__ATOMIC_RELAXED);
 static uint16_t word = UINT16_MAX;
 uint16_t mobile_buttons(void) { return word; }
 
+static int speed=1, noEncounters, autoDisc, analog, rumble;
+static uint8_t sticks[4]={128,128,128,128};
+int mobile_speed(void) { return speed; }
+int mobile_no_encounters(void) { return noEncounters; }
+int mobile_auto_disc(void) { return autoDisc; }
+int mobile_analog(void) { return analog; }
+void mobile_axes(uint8_t *axes) { memcpy(axes,sticks,4); }
 @interface MobileDeck : UIView
 @property(nonatomic,strong) NSMutableDictionary<NSNumber *,UILabel *> *keys;
 @property(nonatomic,strong) NSMapTable<UITouch *,NSNumber *> *fingers;
@@ -170,6 +178,12 @@ uint16_t mobile_buttons(void) { return word; }
     for (UILabel *v in _keys.allValues) v.hidden = hidden || _hideKeys;
 }
 - (void)readPreferences {
+    speed=pref(@"Speed").intValue;
+    noEncounters=pref(@"No random encounters").boolValue;
+    autoDisc=pref(@"Auto disc change").boolValue;
+    rumble=pref(@"Rumble").boolValue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ analog=pref(@"Analog sticks").boolValue; });
     _hideKeys = [pref(@"Touch controls") isEqual:@"Menu only"];
     _autoHide = [pref(@"Touch controls") isEqual:@"Auto"];
     _showFPS = pref(@"FPS counter").boolValue;
@@ -184,7 +198,7 @@ uint16_t mobile_buttons(void) { return word; }
 - (NSString *)settingTitle:(NSString *)key {
     NSString *v=pref(key);
     if ([key isEqual:@"Renderer"]) v=[v isEqual:@"soft"] ? @"Software" : @"MoltenVK";
-    else if ([key isEqual:@"Resolution"] || [key isEqual:@"MSAA"])
+    else if ([key isEqual:@"Speed"] || [key isEqual:@"Resolution"] || [key isEqual:@"MSAA"])
         v=[v stringByAppendingString:@"×"];
     else if ([key isEqual:@"CRT"]) v=v.uppercaseString;
     else if ([key isEqual:@"PGXP"]) v=v.capitalizedString;
@@ -202,12 +216,16 @@ uint16_t mobile_buttons(void) { return word; }
     self.backgroundColor = [UIColor colorWithWhite:0 alpha:.45];
     _prevDisc.hidden = _nextDisc.hidden = (_page!=StatesPage && _page!=DiscPage);
     [_back setTitle:_page==HomePage ? @"Close" : @"‹ Back" forState:UIControlStateNormal];
-    _heading.text = @[@"Paused",@"Video",@"Effects",@"Controls",@"Save states",@"Disc tray"][_page];
+    _heading.text = @[@"Paused",@"Video",@"Effects",@"Controls",@"Save states",@"Disc tray",@"Gameplay"][_page];
     _status.text = _deviceName.length ? _deviceName : @"Touch input";
-    BOOL settings = _page>=VideoPage && _page<=ControlsPage;
+    BOOL settings = (_page>=VideoPage && _page<=ControlsPage) || _page==PlayPage;
     switch (_page) {
         case HomePage:
-            _items=@[@"Resume",@"Video  ›",@"Effects  ›",@"Controls  ›",@"Save states  ›",@"Change disc  ›"];
+            _items=@[@"Resume",@"Video  ›",@"Effects  ›",@"Controls  ›",@"Save states  ›",@"Change disc  ›",@"Gameplay  ›"];
+            break;
+        case PlayPage:
+            _items=@[@"Speed",@"No random encounters",@"Auto disc change",@"Analog sticks",@"Rumble",@"Resume last save"];
+            _status.text=@"Restart for analog + rumble. Separate slots.";
             break;
         case VideoPage:
             _items=@[@"Renderer",@"Resolution",@"PGXP",@"MSAA",@"True color"];
@@ -227,6 +245,11 @@ uint16_t mobile_buttons(void) { return word; }
             char date[48]={0};
             BOOL exists=host_states_slot_available(slot,date,sizeof date);
             _status.text=exists ? [NSString stringWithUTF8String:date] : @"Empty slot";
+            if (exists) {
+                NSString *path=[NSString stringWithFormat:@"%@/slot-%u.ff8s.txt",analog ? @"states-analog" : @"states",slot];
+                NSString *info=[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+                if (info.length) _status.text=[NSString stringWithFormat:@"%@ · %@",info,_status.text];
+            }
             _items=@[[NSString stringWithFormat:@"Slot %u of 10",slot+1],
                      _confirm==1 ? (exists ? @"Confirm overwrite" : @"Confirm save") : @"Save state",
                      _confirm==2 ? @"Confirm load" : @"Load state"];
@@ -392,11 +415,40 @@ uint16_t mobile_buttons(void) { return word; }
 @end
 
 static MobileDeck *deck;
+static __weak GCController *padOwner;
+static CHHapticEngine *motor;
+static id<CHHapticPatternPlayer> pulse;
+void mobile_rumble(unsigned small,unsigned large) {
+    static double next;
+    double now=CACurrentMediaTime();
+    if (!rumble || !analog || deck.paused || (!large && !small)) {
+        [pulse stopAtTime:0 error:nil];
+        pulse=nil; next=0; return;
+    }
+    if (now<next || !padOwner.haptics) return;
+    next=now+0.09;
+    if (!motor) motor=[padOwner.haptics createEngineWithLocality:GCHapticsLocalityDefault];
+    if (!motor || ![motor startAndReturnError:nil]) return;
+    CHHapticEventParameter *level=[[CHHapticEventParameter alloc] initWithParameterID:CHHapticEventParameterIDHapticIntensity value:MAX(large/255.f,small?.38f:0.f)];
+    CHHapticEvent *event=[[CHHapticEvent alloc] initWithEventType:CHHapticEventTypeHapticContinuous parameters:@[level] relativeTime:0 duration:0.1];
+    CHHapticPattern *pattern=[[CHHapticPattern alloc] initWithEvents:@[event] parameters:@[] error:nil];
+    if (!pattern) return;
+    pulse=[motor createPlayerWithPattern:pattern error:nil];
+    [pulse startAtTime:0 error:nil];
+}
 static uint16_t readPad(GCExtendedGamepad *p) {
+    memset(sticks,128,4);
     if (!p) return 0;
     float x=p.leftThumbstick.xAxis.value, y=p.leftThumbstick.yAxis.value;
     if (!deck.invert || deck.paused) y=-y;
     float dz=deck.deadZone;
+    if (analog && !deck.paused && !deck.suppress) {
+        sticks[0]=mobile_axis(p.rightThumbstick.xAxis.value,dz);
+        sticks[1]=mobile_axis(-p.rightThumbstick.yAxis.value,dz);
+        sticks[2]=mobile_axis(x,dz);
+        sticks[3]=mobile_axis(y,dz);
+        x=y=0;
+    }
     uint16_t b=(x < -dz ? LeftBit : x > dz ? RightBit : 0) |
                (y < -dz ? UpBit : y > dz ? DownBit : 0);
     if (p.dpad.up.pressed) b |= UpBit;
@@ -438,6 +490,10 @@ int mobile_tick(void *window, int currentDisc, int count) {
             controller = nil;
             for (GCController *c in pads) if (c.extendedGamepad) { controller=c; break; }
         }
+        if (controller!=padOwner || !controller) {
+            if (motor) { mobile_rumble(0,0); [motor stopWithCompletionHandler:nil]; motor=nil; }
+            padOwner=controller;
+        }
         BOOL connected = controller != nil;
         if (connected != deck.connected) {
             deck.connected = connected;
@@ -453,14 +509,14 @@ int mobile_tick(void *window, int currentDisc, int count) {
             fprintf(stderr, "Player 1: %s\n", name.length ? name.UTF8String : "touch only");
             [deck refresh];
         }
-        static CFTimeInterval start, logStart;
+        static CFTimeInterval start, logStart, last, worst;
         static unsigned samples;
         CFTimeInterval now = CACurrentMediaTime();
         if (!start || deck.paused) {
-            start=logStart=now; samples=0;
+            start=logStart=last=now; worst=0; samples=0;
             __atomic_store_n(&presented,0,__ATOMIC_RELAXED);
         } else {
-            ++samples;
+            worst=MAX(worst,now-last); last=now; ++samples;
             if (now-start>=1) {
                 unsigned n=__atomic_exchange_n(&presented,0,__ATOMIC_RELAXED);
                 if (deck.showFPS) deck.fps.text=[NSString stringWithFormat:@"%.1f FPS",n/(now-start)];
@@ -468,7 +524,8 @@ int mobile_tick(void *window, int currentDisc, int count) {
             }
             if (now-logStart>=10) {
                 fprintf(stderr,"Mobile: %.1f guest VBlanks/s\n",samples/(now-logStart));
-                logStart=now; samples=0;
+                fprintf(stderr,"Timing: peak gap %.1f ms, thermal %ld, target %dx\n",worst*1000,(long)NSProcessInfo.processInfo.thermalState,speed);
+                worst=0; logStart=now; samples=0;
             }
         }
         [deck tick:readPad(controller.extendedGamepad)];
@@ -480,4 +537,24 @@ int mobile_tick(void *window, int currentDisc, int count) {
 void mobile_result(int ok) {
     if (ok) [deck pause:NO];
     else deck.status.text = @"Unavailable. Check your save or disc files.";
+}
+
+// A one-shot launch ticket avoids repeatedly loading a bad or stale state.
+static NSString *ticket(void) {
+    return analog ? @"LH.resume.analog" : @"LH.resume.digital";
+}
+void mobile_saved(const char *path,unsigned slot,unsigned disc,unsigned seconds,unsigned mode) {
+    @autoreleasepool {
+        NSString *scene=(@{@1:@"Field",@2:@"World",@3:@"Battle",@6:@"Menu",@8:@"Cards"})[@(mode)] ?: @"Game";
+        NSString *info=[NSString stringWithFormat:@"D%u · %@ · %u:%02u",disc,scene,seconds/3600,(seconds/60)%60];
+        NSString *file=[[NSString stringWithUTF8String:path] stringByAppendingString:@".txt"];
+        [info writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        [NSUserDefaults.standardUserDefaults setInteger:slot+1 forKey:ticket()];
+    }
+}
+int mobile_resume_slot(void) {
+    NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
+    NSInteger value=[defaults integerForKey:ticket()];
+    [defaults removeObjectForKey:ticket()];
+    return pref(@"Resume last save").boolValue && value>=1 && value<=10 ? (int)value-1 : -1;
 }

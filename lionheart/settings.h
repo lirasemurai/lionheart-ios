@@ -4,6 +4,7 @@
 // The first value in each list is the launch default. Never pass unvalidated
 // preferences to the engine, even when upgrading from a different build.
 static inline NSArray<NSString *> *choices(NSString *key) {
+    if ([key isEqual:@"Speed"]) return @[@"1",@"2",@"3"];
     if ([key isEqual:@"Renderer"]) return @[@"vulkan",@"soft"];
     if ([key isEqual:@"Resolution"]) return @[@"1",@"2",@"3",@"4",@"6",@"8"];
     if ([key isEqual:@"PGXP"]) return @[@"off",@"vertex",@"perspective"];

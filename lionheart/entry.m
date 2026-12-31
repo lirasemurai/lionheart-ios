@@ -20,6 +20,21 @@ static NSString *discPath(NSArray<NSString *> *files, int disc) {
     }
     return nil;
 }
+static void backupCard(void) {
+    NSData *card=[NSData dataWithContentsOfFile:@"card1.mcd"];
+    if (card.length!=131072 || memcmp(card.bytes,"MC",2)) return;
+    NSFileManager *fm=NSFileManager.defaultManager;
+    [fm createDirectoryAtPath:@"Card backups" withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *target=nil; NSDate *oldest=nil;
+    for (int i=0;i<5;i++) {
+        NSString *path=[NSString stringWithFormat:@"Card backups/card-%d.mcd",i+1];
+        NSDate *date=[[fm attributesOfItemAtPath:path error:nil] fileModificationDate];
+        if (!date) { target=path; break; }
+        if (!oldest || [date compare:oldest]==NSOrderedAscending) { oldest=date; target=path; }
+    }
+    if (target && ![card writeToFile:target atomically:YES]) fprintf(stderr,"Card backup failed\n");
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         NSString *docs = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
@@ -29,6 +44,8 @@ int main(int argc, char **argv) {
         setvbuf(stderr,NULL,_IOLBF,0);
         dup2(fileno(stderr),fileno(stdout));
         setvbuf(stdout,NULL,_IOLBF,0);
+        BOOL analog=pref(@"Analog sticks").boolValue;
+        backupCard();
         SDL_SetHint(SDL_HINT_ORIENTATIONS,"LandscapeLeft LandscapeRight");
         SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR,"2");
         NSArray *files = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:@"disc" error:nil];
@@ -40,7 +57,7 @@ int main(int argc, char **argv) {
             @"--crt",soft ? @"off" : pref(@"CRT"),
             @"--true-color",soft ? @"0" : pref(@"True color"),
             @"--smooth-motion",soft ? @"0" : pref(@"Smooth Motion"),
-            @"--card1",@"card1.mcd",@"--savestate-dir",@"states",
+            @"--card1",@"card1.mcd",@"--pad",analog ? @"dualshock" : @"digital",@"--savestate-dir",analog ? @"states-analog" : @"states",
             @"--stall",@"0",@"--max-instructions",@"0"] mutableCopy];
         for (int d=1;d<=4;d++) {
             NSString *path = discPath(files,d);

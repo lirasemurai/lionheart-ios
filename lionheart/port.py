@@ -106,3 +106,68 @@ queue = 'b.wsi->present(b.present_index,b.wsi_frame(),wall_milliseconds(),target
 rewrite(host/'vulkan_renderer.cpp',queue,queue+'\n    mobile_presented();')
 sw = '        SDL_RenderPresent(host.renderer);\n    }\n    if (capture) ++host.frame;'
 rewrite(display,sw,sw.replace('SDL_RenderPresent(host.renderer);','SDL_RenderPresent(host.renderer);\n        mobile_presented();'))
+
+# Use the game's DualShock protocol only when explicitly selected at launch.
+rewrite(host/'input.c','#include "input.h"','#include "input.h"\n#include "../../mobile/mobile_pad.h"')
+rewrite(host/'input.c','input->dualshock && host_input_controller(port)', '(port ? input->dualshock && host_input_controller(port) : mobile_analog())')
+rewrite(host/'input.c','host_input_axes(port, axes);','if (port) host_input_axes(port, axes); else mobile_axes(axes);')
+rewrite(host/'input.c','host_input_feedback(port, sio_pad_output(c, port), analog && input->rumble);','''if (!port && analog) {
+            sio_pad_output_t out = sio_pad_output(c, port);
+            mobile_rumble(out.small_motor,out.large_motor);
+        }''')
+rewrite(main,'#include "boosters.h"', '#include "boosters.h"\n#include "../../mobile/mobile_pad.h"')
+rewrite(main,'    host_input_sync(c, &input);','''    static int mobile_rate=1;
+    if (mobile_rate!=mobile_speed()) {
+        mobile_rate=mobile_speed();
+        host_boosters_set_speed(&boosters,mobile_rate>1);
+        host_audio_speed(mobile_rate);
+    }
+    if (mobile_no_encounters()!=boosters.no_encounters) {
+        host_boosters_set_gameplay(&boosters,mobile_no_encounters(),0);
+        if (mobile_no_encounters()) { host_ra_lockout(); host_states_taint(); }
+    }
+    host_input_sync(c, &input);''')
+# The same insert-disc overlay runs on loading later saves and story transitions.
+rewrite(host/'boosters.h','void host_boosters_init(', 'int mobile_intro_loaded(const cpu_t *c);\nvoid host_boosters_init(')
+rewrite(host/'boosters.c','static int game_live(', 'int mobile_intro_loaded(const cpu_t *c) { return boot_module(c); }\nstatic int game_live(')
+rewrite(main,'        if (!disc) disc = live;', '''        if (!disc) disc = live;
+        static unsigned wait_ticks, previous_expected;
+        static uint64_t polls;
+        unsigned expected=c->ram[0x77378u+0xe2cu];
+        hw_cd_t *drive=&c->hw->cd;
+        if (expected!=previous_expected || disc || !mobile_auto_disc()) wait_ticks=0;
+        previous_expected=expected;
+        if (!disc && mobile_auto_disc() && drive->commands[1]!=polls) {
+            unsigned prompt=drive->command==1 && !drive->shell_open && !drive->reading &&
+                c->ram[0x7737a]==0xff && c->ram[0x7737b]==8 && mobile_intro_loaded(c);
+            unsigned target=mobile_disc_request(prompt,expected,host_display_disc_value(),disc_count,&wait_ticks);
+            if (target && disc_paths[target-1]) {
+                unsigned actual=0;
+                if (host_disc_identify(disc_paths[target-1],0,&actual,error,sizeof error) && actual==target)
+                    disc=target;
+                else fprintf(stderr,"Auto disc: could not validate disc %u\\n",target);
+            }
+        }
+        polls=drive->commands[1];''')
+rewrite(main,'#include "boosters.h"', '#include "boosters.h"\n#include "disc_id.h"')
+
+# Preview metadata is written only after the engine commits a state.
+states=host/'states.c'
+rewrite(states,'#include "states.h"', '''#include "states.h"
+extern void mobile_saved(const char *, unsigned, unsigned, unsigned, unsigned);
+extern int mobile_resume_slot(void);''')
+rewrite(states,'        host_osd_event(HOST_OSD_SAVED,states.requested_slot,NULL);','''        unsigned secs=0;
+        for (unsigned k=0;k<4;k++) secs|=(unsigned)c->ram[0x77378+0xcd0+k]<<(8*k);
+        mobile_saved(path,states.requested_slot,states.disc,secs,c->ram[0x5f158]);
+        host_osd_event(HOST_OSD_SAVED,states.requested_slot,NULL);''')
+rewrite(states,'    unsigned action = host_input_state();','''    unsigned action = host_input_state();
+    static int checked;
+    if (!checked) {
+        checked=1;
+        int slot=mobile_resume_slot();
+        if (!action && slot>=0 && slot<10 && host_states_slot_available(slot,NULL,0)) {
+            states.slot=(unsigned)slot;
+            host_display_state_slot(states.slot);
+            action=2;
+        }
+    }''')
