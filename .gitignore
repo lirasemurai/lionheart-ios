@@ -1,0 +1,11 @@
+/private/
+/stage/
+*.ipa
+*.log
+*.bin
+*.cue
+*.mcd
+*.ff8s
+SLUS*
+__pycache__/
+.env*

@@ -1,0 +1,42 @@
+name: Lionheart iOS
+on:
+  workflow_dispatch:
+    inputs:
+      build:
+        description: Build with private input and deliver to private releases
+        type: boolean
+        default: false
+permissions:
+  contents: read
+jobs:
+  ipa:
+    if: github.repository == 'lirasemurai/lionheart-ios' && github.ref == 'refs/heads/main' && github.actor == 'lirasemurai' && github.triggering_actor == 'lirasemurai'
+    runs-on: macos-latest
+    timeout-minutes: 120
+    environment: ios-build
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Check Xcode and validate source
+        run: |
+          xcrun --sdk iphoneos --show-sdk-path
+          cmake --version
+          python3 -m py_compile lionheart/port.py
+          bash -n lionheart/build.sh
+          bash ci-test.sh
+      - name: Retrieve private input
+        if: inputs.build
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_CONTENTS_TOKEN }}
+          VAULT: ${{ secrets.PRIVATE_REPOSITORY }}
+        run: bash transfer.sh fetch >/dev/null 2>&1
+      - name: Compile on disposable Mac
+        if: inputs.build
+        run: bash lionheart/build.sh >/dev/null 2>&1
+      - name: Deliver IPA to private repository
+        if: inputs.build
+        env:
+          GH_TOKEN: ${{ secrets.PRIVATE_CONTENTS_TOKEN }}
+          VAULT: ${{ secrets.PRIVATE_REPOSITORY }}
+        run: bash transfer.sh deliver >/dev/null 2>&1
