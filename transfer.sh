@@ -1,14 +1,20 @@
 #!/bin/bash
 set -euo pipefail
 umask 077
-: "${GH_TOKEN:?}" "${VAULT:?}"
-[[ "$VAULT" =~ ^lirasemurai/[a-zA-Z0-9._-]+$ ]] || exit 1
-[[ "$(gh api "repos/$VAULT" --jq .visibility)" == private ]] || exit 1
+[[ -n "${GH_TOKEN:-}" ]] || exit 21
+[[ -n "${VAULT:-}" ]] || exit 22
+VAULT=$(printf '%s' "$VAULT" | tr -d '[:space:]')
+VAULT=${VAULT#https://github.com/}
+VAULT=${VAULT%/}
+VAULT=${VAULT%.git}
+[[ "$VAULT" =~ ^lirasemurai/[a-zA-Z0-9._-]+$ ]] || exit 23
+visibility=$(gh api "repos/$VAULT" --jq .visibility) || exit 24
+[[ "$visibility" == private ]] || exit 25
 case "$1" in
   fetch)
     mkdir private
-    gh api -H 'Accept: application/vnd.github.raw+json' "repos/$VAULT/contents/private/SLUS_008.92?ref=lionheart-ios" > private/SLUS_008.92
-    [[ "$(git hash-object private/SLUS_008.92)" == 74484010f69639327eeeb149dca41b9f61c7737e ]] || exit 1
+    gh api -H 'Accept: application/vnd.github.raw+json' "repos/$VAULT/contents/private/SLUS_008.92?ref=lionheart-ios" > private/SLUS_008.92 || exit 26
+    [[ "$(git hash-object private/SLUS_008.92)" == 74484010f69639327eeeb149dca41b9f61c7737e ]] || exit 27
     ;;
   deliver)
     test -s FF8-unsigned.ipa
