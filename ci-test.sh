@@ -13,8 +13,8 @@ case "$1" in
   api)
     if [[ "$2" == repos/lirasemurai/dummy ]]; then
       echo "$VISIBILITY"
-    elif [[ "$2" == -H ]]; then
-      echo dummy
+    elif [[ "$2" == repos/lirasemurai/dummy/git/blobs/* ]]; then
+      echo ZHVtbXkK
     else
       exit 1
     fi ;;
