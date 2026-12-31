@@ -32,10 +32,10 @@ chmod +x gh
 echo dummy > sample
 zip -q FF8-unsigned.ipa sample
 export VISIBILITY=public
-if bash "$root/transfer.sh" deliver; then exit 1; fi
+if bash -x "$root/transfer.sh" deliver; then exit 1; fi
 test ! -e delivered
 export VISIBILITY=private
-if bash "$root/transfer.sh" fetch; then exit 1; fi
+if bash -x "$root/transfer.sh" fetch; then exit 1; fi
 grep -qx dummy private/SLUS_008.92
-bash -x "$root/transfer.sh" deliver
+bash "$root/transfer.sh" deliver
 test -f delivered
