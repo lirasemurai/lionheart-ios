@@ -37,7 +37,17 @@ jobs:
         run: bash transfer.sh fetch >/dev/null 2>&1
       - name: Compile on disposable Mac
         if: inputs.build
-        run: bash lionheart/build.sh >/dev/null 2>&1
+        run: |
+          log="$RUNNER_TEMP/compile.log"
+          if bash lionheart/build.sh >"$log" 2>&1; then
+            exit 0
+          else
+            rc=$?
+          fi
+          # Never echo the full compiler log or diagnostics from generated sources.
+          grep -Eo '/(mobile/(entry.m|mobile.m|mobile_pad.h|settings.h)|backends/host/(input|states|boosters|main|display)\.c):[0-9]+:[0-9]+: (fatal )?error:' "$log" | sort -u || true
+          if grep -q 'Undefined symbols' "$log"; then echo 'Unresolved linker symbols'; fi
+          exit "$rc"
       - name: Deliver IPA to private repository
         if: inputs.build
         env:
